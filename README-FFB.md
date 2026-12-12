@@ -28,6 +28,7 @@ Recomendado: resistencia de 220 ohm en serie en la línea MIDI (la placa la cone
 - `make test` compila con `CDC_DISABLED` porque el simulador de Ubuntu admite 5 endpoints USB; el binario a grabar sí lleva puerto serie.
 - El joystick simulado sigue el protocolo que espera el firmware: no valida el del joystick real.
 - Margen pila-heap medido: 402 bytes (FFB) y 288 (otros) en la compilación de prueba. El binario con puerto serie usa 112 bytes más de RAM estática, así que se estima 290 y 176.
+- Custom Force Data: el descriptor declara 16 bytes y la estructura 15; se acepta y no se usa (como en el original).
 - La ganancia global (Device Gain) se ignora, igual que en Adapt-FFB-Joy.
 - 11 efectos cargados como máximo (18 en Adapt-FFB-Joy), por la RAM.
 - Si el joystick se desconecta, hay que reconectar el USB para reiniciar los motores.

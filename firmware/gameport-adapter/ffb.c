@@ -439,7 +439,7 @@ void FfbHandle_EffectOperation(USB_FFBReport_EffectOperation_Output_Data_t *data
 			LogTextLfP(PSTR(" Start"));
 
 		StartEffect(data->effectBlockIndex);
-		if (!gDisabledEffects.effectId[eid])
+		if (eid > MAX_EFFECTS || !gDisabledEffects.effectId[eid])
 			ffb->StartEffect(eid);
 		}
 	else if (data->operation == 2)
@@ -449,13 +449,13 @@ void FfbHandle_EffectOperation(USB_FFBReport_EffectOperation_Output_Data_t *data
 
 		// Stop all first
 		StopAllEffects();
-		if (!gDisabledEffects.effectId[eid])
+		if (eid > MAX_EFFECTS || !gDisabledEffects.effectId[eid])
 			ffb->StopEffect(0x7F); // TODO: wheel ?
 
 		// Then start the given effect
 		StartEffect(data->effectBlockIndex);
 
-		if (!gDisabledEffects.effectId[eid])
+		if (eid > MAX_EFFECTS || !gDisabledEffects.effectId[eid])
 			ffb->StartEffect(0x7F);	// TODO: wheel ?
 		}
 	else if (data->operation == 3)

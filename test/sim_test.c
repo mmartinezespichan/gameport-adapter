@@ -11,9 +11,10 @@
 
 #define US(x) ((avr_cycle_count_t)(x) * 16)
 static avr_t *a;
-static int fails;
+static int fails, resets;
 static unsigned brk_addr, heap_start, minsp = 0xFFFF, margin = 0xFFFF;
-static void watch_stack(void) {        /* distancia minima entre la pila y el heap */
+static void watch_stack(void) {
+  if (a->pc == 0 && a->cycle > 16000) resets++;        /* distancia minima entre la pila y el heap */
   unsigned sp = a->data[0x5d] | a->data[0x5e] << 8, brk = a->data[brk_addr] | a->data[brk_addr + 1] << 8;
   if (brk < heap_start) brk = heap_start;
   if (sp < 0x100) return;
@@ -239,6 +240,26 @@ int main(int argc, char **argv) {
     n = in_report(in, r);
     CHECK(reads > before && (int16_t)(r[1] | r[2] << 8) == 100 - 512 && r[9] == 8, "la lectura sigue viva tras 30 cambios de fuerza seguidos");
     CHECK(overlap == 0, "nunca se envia MIDI mientras se lee el joystick");
+
+    /* estres: 300 informes aleatorios (validos e invalidos), semilla fija */
+    srand(12345);
+    static const int lens[15] = { 2, 14, 8, 5, 7, 4, 4, 16, 3, 2, 4, 2, 2, 2, 5 };
+    for (int i = 0; i < 300; i++) {
+      unsigned char b[16]; int id = rand() % 15, l = lens[id] ? lens[id] : 2;
+      if (i % 4 == 0) l = 1 + rand() % 16;           /* longitudes erroneas */
+      for (int k = 0; k < l; k++) b[k] = rand();
+      b[0] = id; if (rand() % 2) b[1] = 1 + rand() % 14; /* ids de efecto plausibles */
+      if (i % 10 == 0) { unsigned char c[4] = { 5, 1 + rand() % 12, 0, 0 }; ctrl(0x21, 9, 0x0305, itf, 4, c); }
+      unsigned char k[64]; memcpy(k, b, l);
+      if (usb_io(AVR_IOCTL_USB_WRITE, out, k, l, 0)) { fails++; break; }
+      run_ms(15);
+    }
+    ne = 0;
+    joy_bits = make_packet(512, 512, 64, 32, 5, 0x80);
+    n = in_report(in, r);
+    CHECK(resets == 0 && (int16_t)(r[1] | r[2] << 8) == 0 && r[9] == 4, "estres con 300 informes aleatorios: sin reinicios y la lectura sigue viva");
+    ctrl(0x21, 9, 0x0305, itf, 4, c1);
+    CHECK(ctrl(0xA1, 1, 0x0306, itf, 5, d) == 5 && d[0] == 6, "tras el estres se pueden seguir creando efectos (estado=%d)", d[2]);
   }
   CHECK(margin >= 128, "margen minimo entre pila y heap: %u bytes", margin);
   printf("%s: %d fallo(s)\n", fails ? "RESULTADO CON FALLOS" : "RESULTADO OK", fails);
