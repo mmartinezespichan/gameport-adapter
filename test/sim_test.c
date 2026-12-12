@@ -24,7 +24,8 @@ static void watch_stack(void) {
 #define CHECK(c, ...) do { int ok_ = (c); printf("%s ", ok_ ? "  OK " : "FALLA"); printf(__VA_ARGS__); puts(""); if (!ok_) fails++; } while (0)
 
 /* ---------- SideWinder simulado ---------- */
-static int joy_id = 14;                 /* 14 = Force Feedback Pro */
+static int joy_id = 14;                 /* 14 = Force Feedback Pro, 0 = sin joystick */
+static int joy_present = 1;
 static uint64_t joy_bits;
 static int clocks_left, clock_idx, phase, busy, reads;
 static void pin(char port, int bit, int v) { avr_raise_irq(avr_io_getirq(a, AVR_IOCTL_IOPORT_GETIRQ(port), bit), v); }
@@ -42,7 +43,7 @@ static avr_cycle_count_t clock_cb(avr_t *av, avr_cycle_count_t when, void *p) {
 }
 static void trigger_cb(avr_irq_t *irq, uint32_t v, void *p) {
   static int last; int rise = v && !last; last = v;
-  if (!rise) return;
+  if (!rise || !joy_present) return;
   if (!busy) { busy = 1; clocks_left = 16; clock_idx = 0; phase = 0; avr_cycle_timer_register(a, US(30), clock_cb, 0); }
   else if (clocks_left < 16) clocks_left += joy_id;   /* consulta de identificacion */
 }
@@ -84,9 +85,18 @@ static void expect_midi(const char *what, const char *want) {
 }
 
 /* ---------- PC simulado ---------- */
+static int poll_ep, poll_on = 1, last_n;  /* el PC consulta el endpoint IN cada 1 ms */
+static unsigned char last_in[64];
+static avr_cycle_count_t next_poll;
+static void poll(void) {
+  if (!poll_ep || !poll_on || a->cycle < next_poll) return;
+  next_poll = a->cycle + US(1000);
+  unsigned char b[64]; struct avr_io_usb io = { poll_ep, 64, b };
+  if (avr_ioctl(a, AVR_IOCTL_USB_READ, &io) == 0 && io.sz) { last_n = io.sz; memcpy(last_in, b, io.sz); }
+}
 static void run_ms(int ms) {
   avr_cycle_count_t end = a->cycle + US(1000) * ms;
-  while (a->cycle < end) { int s = avr_run(a); watch_stack(); if (s == cpu_Done || s == cpu_Crashed) { puts("FALLA la CPU se detuvo"); exit(1); } }
+  while (a->cycle < end) { int s = avr_run(a); watch_stack(); poll(); if (s == cpu_Done || s == cpu_Crashed) { puts("FALLA la CPU se detuvo"); exit(1); } }
 }
 static void step(void) { for (int i = 0; i < 200; i++) { avr_run(a); watch_stack(); } }
 static int usb_io(uint32_t ctl, int ep, unsigned char *buf, int sz, int *got) {
@@ -124,14 +134,10 @@ static int ctrl(int type, int req, int value, int index, int len, unsigned char 
   return total;
 }
 static int in_report(int ep, unsigned char *out) {   /* ultimo informe de entrada */
-  struct avr_io_usb io = { ep, 64, out };
-  unsigned char tmp[64]; int n = 0;
-  for (int i = 0; i < 40; i++) {                     /* vaciar lo atrasado */
-    io.pipe = ep; io.sz = 64; io.buf = tmp;
-    if (avr_ioctl(a, AVR_IOCTL_USB_READ, &io) == 0 && io.sz) { n = io.sz; memcpy(out, tmp, n); }
-    run_ms(2);
-  }
-  return n;
+  poll_ep = ep; last_n = 0;
+  run_ms(80);
+  memcpy(out, last_in, last_n);
+  return last_n;
 }
 static void send_out(int ep, const unsigned char *d, int n) {
   unsigned char b[64]; memcpy(b, d, n);
@@ -164,6 +170,19 @@ static void boot(const char *elf) {
 int main(int argc, char **argv) {
   if (argc > 2) joy_id = atoi(argv[2]);
   int ffb = joy_id == 14;
+  if (joy_id == 0) {
+    joy_present = 0;
+    boot(argv[1]);
+    puts("== Sin joystick conectado ==");
+    run_ms(3000);
+    unsigned char dd[18];
+    CHECK(a->data[0x60] & (1 << 3), "watchdog activo");
+    CHECK(resets == 0, "3 s esperando al joystick sin reinicios del watchdog");
+    CHECK(ctrl(0x80, 6, 0x0100, 0, 18, dd) == 18, "el USB sigue respondiendo");
+    CHECK(ne == 0, "no se envia MIDI");
+    printf("%s: %d fallo(s)\n", fails ? "RESULTADO CON FALLOS" : "RESULTADO OK", fails);
+    return fails != 0;
+  }
   joy_bits = make_packet(700, 300, 100, 40, 3, 0x05);
   elf_firmware_t syms; memset(&syms, 0, sizeof syms); elf_read_firmware(argv[1], &syms);
   for (uint32_t i = 0; i < syms.symbolcount; i++) {
@@ -176,7 +195,8 @@ int main(int argc, char **argv) {
 
   unsigned char d[2048], r[64];
   puts(ffb ? "== SideWinder Force Feedback Pro ==" : "== SideWinder Precision Pro (sin FFB) ==");
-  if (ffb) expect_midi("secuencia de arranque MIDI igual a la del firmware original", GOLD_INIT);
+  CHECK(a->data[0x60] & (1 << 3), "watchdog activo");
+  if (ffb) expect_midi("secuencia de arranque igual a la original, terminando con autocentrado", GOLD_INIT);
   else CHECK(ne == 0, "no se envia MIDI a un joystick sin FFB");
 
   CHECK(ctrl(0x80, 6, 0x0100, 0, 18, d) == 18, "descriptor de dispositivo");
@@ -260,7 +280,46 @@ int main(int argc, char **argv) {
     CHECK(resets == 0 && (int16_t)(r[1] | r[2] << 8) == 0 && r[9] == 4, "estres con 300 informes aleatorios: sin reinicios y la lectura sigue viva");
     ctrl(0x21, 9, 0x0305, itf, 4, c1);
     CHECK(ctrl(0xA1, 1, 0x0306, itf, 5, d) == 5 && d[0] == 6, "tras el estres se pueden seguir creando efectos (estado=%d)", d[2]);
+
+    /* Stop All del juego: debe detener los efectos, no solo el autocentrado */
+    run_ms(100); ne = 0;
+    unsigned char dc[] = { 12, 3 }; send_out(out, dc, sizeof dc); run_ms(100);
+    expect_midi("Stop All del juego detiene todos los efectos", "b5 30 7f c5 01 b5 7c 7f a5 7f 00 c5 06");
+
+    /* parada segura: fuerza activa y el PC deja de consultar */
+    ctrl(0x21, 9, 0x0305, itf, 4, c1); ctrl(0xA1, 1, 0x0306, itf, 5, d);
+    int eid = d[1]; cf[1] = eid; se[1] = eid; op[1] = eid; op[2] = 1; cf[2] = 250;
+    send_out(out, cf, sizeof cf); send_out(out, se, sizeof se); send_out(out, op, sizeof op);
+    run_ms(100); ne = 0;
+    poll_on = 0;
+    avr_cycle_count_t t_lost = a->cycle;
+    run_ms(500);
+    avr_cycle_count_t t_first = ne ? ed[0].t : 0;
+    expect_midi("PC sin respuesta: se detienen y liberan los efectos y se activa el autocentrado", "b5 30 7f b5 10 7f c5 01");
+    double ms = t_first ? (t_first - t_lost) / 16000.0 : -1;
+    CHECK(t_first && ms <= 300, "la parada llega a los %.0f ms (limite 300)", ms);
+    run_ms(500);
+    CHECK(ne == 0, "la parada se envia una sola vez");
+    poll_on = 1; run_ms(300);
+    CHECK(ne == 0, "al volver el PC no se reenvia nada");
+    joy_bits = make_packet(600, 400, 0, 0, 0, 0);
+    n = in_report(in, r);
+    CHECK((int16_t)(r[1] | r[2] << 8) == 600 - 512, "tras la parada la lectura sigue viva");
+
+    /* sin uso de FFB, un PC que deja de consultar no genera MIDI */
+    poll_on = 0; run_ms(600); poll_on = 1; run_ms(100);
+    CHECK(ne == 0, "sin efectos en uso, la falta de consultas no envia nada");
+
+    /* el joystick se desconecta y vuelve: se repite la secuencia de arranque */
+    joy_present = 0; run_ms(800);
+    CHECK(ne == 0, "joystick desconectado: no se envia MIDI");
+    joy_present = 1; run_ms(1500);
+    expect_midi("joystick reconectado: se repite la secuencia de arranque", GOLD_INIT);
+    n = in_report(in, r);
+    CHECK((int16_t)(r[1] | r[2] << 8) == 600 - 512, "joystick reconectado: la lectura vuelve");
+    CHECK(resets == 0, "ningun reinicio del watchdog en toda la prueba");
   }
+  CHECK(resets == 0, "sin reinicios");
   CHECK(margin >= 128, "margen minimo entre pila y heap: %u bytes", margin);
   printf("%s: %d fallo(s)\n", fails ? "RESULTADO CON FALLOS" : "RESULTADO OK", fails);
   return fails != 0;

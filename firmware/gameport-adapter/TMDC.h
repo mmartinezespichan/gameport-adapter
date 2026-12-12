@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <avr/wdt.h>
+
 #include "DigitalPin.h"
 #include "GamePort.h"
 #include "Joystick.h"
@@ -37,8 +39,10 @@ public:
   bool init() override {
     uint8_t data[PACKET_LEN];
 
-    while (!readPacket(data))
+    while (!readPacket(data)) {
+      wdt_reset(); // waiting for a joystick is not a hang
       delay(200);
+    }
 
     m_deviceType = static_cast<DeviceType>(data[BYTE_ID]);
     return true;

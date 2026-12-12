@@ -80,6 +80,33 @@ static volatile TEffectState *gEffectStates;	// se reserva solo con un FFB Pro; 
 
 volatile TDisabledEffectTypes gDisabledEffects;
 
+// 1 cuando el PC ha usado Force Feedback desde la ultima parada segura
+volatile uint8_t gFfbActive = 0;
+
+// Detiene todos los efectos en el joystick y en la tabla, sin un mensaje por efecto
+static void StopEverything(void)
+	{
+	ffb->StopEffect(0x7F);
+	for (uint8_t id = 1; id <= MAX_EFFECTS; id++)
+		gEffectStates[id].state &= ~MEffectState_Playing;
+	}
+
+void FfbFailSafe(void)
+	{
+	StopEverything();
+	ffb->FreeEffect(0x7F);
+	FreeAllEffects();
+	ffb->SetAutoCenter(1);
+	gFfbActive = 0;
+	}
+
+void FfbRestart(void)
+	{
+	FreeAllEffects();
+	ffb->EnableInterrupts();	// secuencia de arranque completa; termina con autocentrado
+	gFfbActive = 0;
+	}
+
 uint8_t GetNextFreeEffect(void);
 void StartEffect(uint8_t id);
 void StopEffect(uint8_t id);
@@ -243,6 +270,7 @@ void FfbOnUsbData(uint8_t *data, uint16_t len)
 		return;
 
 	uint8_t effectId = data[1]; // effectBlockIndex is always the second byte.
+	gFfbActive = 1;
 
 	// Informes que indexan gEffectStates: rechazar indices fuera de rango
 	if ((data[0] <= 7 || data[0] == 10 || data[0] == 11 || data[0] == 14)
@@ -303,6 +331,7 @@ void FfbOnCreateNewEffect(USB_FFBReport_CreateNewEffect_Feature_Data_t* inData, 
 {
 	outData->reportId = 6;
 	outData->effectBlockIndex = GetNextFreeEffect();
+	gFfbActive = 1;
 	
 	if (outData->effectBlockIndex == 0) {
 		outData->loadStatus = 2;	// 1=Success,2=Full,3=Error
@@ -531,6 +560,7 @@ void FfbHandle_DeviceControl(USB_FFBReport_DeviceControl_Output_Data_t *data)
 
 		// Disable auto-center spring and stop all effects
 //	???? The below would take too long?
+		StopEverything();	// la especificacion PID pide detener todos los efectos
 		ffb->SetAutoCenter(0);
 		pidState.effectBlockIndex = 0;
 		}

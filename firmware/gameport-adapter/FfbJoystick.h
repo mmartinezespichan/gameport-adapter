@@ -4,7 +4,7 @@
 #pragma once
 
 #include "FfbDescriptor.h"
-#include "Joystick.h"
+#include "Sidewinder.h"
 #include <Arduino.h>
 #include <HID.h>
 
@@ -16,14 +16,15 @@ void FfbOnCreateNewEffect(USB_FFBReport_CreateNewEffect_Feature_Data_t *,
 
 class FfbJoystick : public PluggableUSBModule {
 public:
-  explicit FfbJoystick(Joystick &joystick)
-  : PluggableUSBModule(2, 1, m_epTypes), m_joystick(joystick) {
+  explicit FfbJoystick(Sidewinder &joystick)
+  : PluggableUSBModule(2, 1, m_epTypes), m_joystick(joystick), m_inits(joystick.initCount()) {
     m_epTypes[0] = EP_TYPE_INTERRUPT_IN;
     m_epTypes[1] = EP_TYPE_INTERRUPT_OUT;
     PluggableUSB().plug(this);
     // The host can enumerate while the joystick motors are being initialised.
     FfbSetDriver(0);
     FfbInitMidi();
+    m_lastHostSeen = millis();
   }
 
   void update() {
@@ -39,7 +40,19 @@ public:
       delay(1);
     }
 
-    if (m_joystick.update()) {
+    const bool updated = m_joystick.update();
+
+    // The joystick stopped answering and was re-detected: it may have lost
+    // power, so it needs the start-up sequence again.
+    if (m_joystick.initCount() != m_inits) {
+      m_inits = m_joystick.initCount();
+      FfbRestart();
+      m_lastHostSeen = millis();
+    }
+
+    checkHost();
+
+    if (updated) {
       const Report report = createReport();
       noInterrupts();
       m_report = report;
@@ -49,6 +62,24 @@ public:
       if (USB_SendSpace(pluggedEndpoint) >= sizeof(report)) {
         USB_Send(pluggedEndpoint | TRANSFER_RELEASE, &report, sizeof(report));
       }
+    }
+  }
+
+  /// Time without the host taking input reports before effects are stopped.
+  static const uint16_t HOST_TIMEOUT_MS{250};
+
+private:
+  /// Fail-safe: if the host stops polling (game or driver gone, USB suspended
+  /// or unplugged while the joystick still powers the adapter), stop every
+  /// effect and re-enable the centring spring.
+  void checkHost() {
+    const bool alive = USBDevice.configured() && !USBDevice.isSuspended() &&
+                       USB_SendSpace(pluggedEndpoint) >= sizeof(Report);
+    const unsigned long now = millis();
+    if (alive) {
+      m_lastHostSeen = now;
+    } else if (gFfbActive && now - m_lastHostSeen > HOST_TIMEOUT_MS) {
+      FfbFailSafe();
     }
   }
 
@@ -145,7 +176,9 @@ private:
     return report;
   }
 
-  Joystick &m_joystick;
+  Sidewinder &m_joystick;
+  uint8_t m_inits;
+  unsigned long m_lastHostSeen{};
   uint8_t m_epTypes[2];
   Report m_report{1, 0, 0, 0, 0, 0, 8};
   USB_FFBReport_PIDBlockLoad_Feature_Data_t m_blockLoad{};

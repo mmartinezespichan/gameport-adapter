@@ -39,5 +39,6 @@ test: $(B)/sim_test
 	$(MAKE) B=$(B)/test EXTRA=-DCDC_DISABLED $(B)/test/firmware.elf
 	$(B)/sim_test $(B)/test/firmware.elf 14
 	$(B)/sim_test $(B)/test/firmware.elf 4
+	$(B)/sim_test $(B)/test/firmware.elf 0
 
 .PHONY: all test clean

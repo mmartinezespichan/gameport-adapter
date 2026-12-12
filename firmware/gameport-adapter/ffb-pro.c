@@ -141,7 +141,7 @@ void FfbproEnableInterrupts(void)
 	FfbSendData_P(startupFfbData_2, sizeof(startupFfbData_2));	// Initialize effects data memory
 	FfbSendData_P(startupFfbData_3, sizeof(startupFfbData_3));	// Initialize effects data memory
 
-    FfbproSetAutoCenter(0);
+    FfbproSetAutoCenter(1);	// arranque en estado conocido: centrado hasta que un juego tome el control
 	WaitMs(70);
 	}
 

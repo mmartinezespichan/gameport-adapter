@@ -18,6 +18,13 @@
 
 #include "Buffer.h"
 #include "DigitalPin.h"
+#include "GamePort.h"
+#include "Joystick.h"
+#include "Utilities.h"
+#include <avr/wdt.h>
+
+#include "Buffer.h"
+#include "DigitalPin.h"
 #include "Joystick.h"
 #include "Utilities.h"
 
@@ -32,8 +39,10 @@ public:
     log("Sidewinder init...");
     m_errors = 0;
 
+    m_inits++;
     m_model = guessModel(readPacket());
     while (m_model == Model::SW_UNKNOWN) {
+      wdt_reset(); // waiting for a joystick is not a hang
       // No data. 3d Pro analog mode?
       enableDigitalMode();
       m_model = guessModel(readPacket());
@@ -62,6 +71,11 @@ public:
   /// True when the detected model is the Force Feedback Pro.
   bool isForceFeedbackPro() const {
     return m_model == Model::SW_FORCE_FEEDBACK_PRO;
+  }
+
+  /// Number of (re)initialisations; changes when the joystick was re-detected.
+  uint8_t initCount() const {
+    return m_inits;
   }
 
   const State &getState() const override {
@@ -144,6 +158,7 @@ private:
   Model m_model{Model::SW_UNKNOWN};
   State m_state{};
   uint8_t m_errors{};
+  uint8_t m_inits{};
 
   /// Enables digital mode for 3D Pro.
   //

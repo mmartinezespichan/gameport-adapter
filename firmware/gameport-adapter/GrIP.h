@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <avr/wdt.h>
+
 #include "DigitalPin.h"
 #include "Joystick.h"
 
@@ -29,7 +31,7 @@ public:
   /// Resets the joystick and tries to detect the model.
   bool init() override {
     while (!readPacket())
-      ;
+      wdt_reset(); // waiting for a joystick is not a hang
     return true;
   }
 

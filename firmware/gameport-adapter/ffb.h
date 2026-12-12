@@ -323,4 +323,11 @@ typedef struct
 
 void FfbSendData_P(const uint8_t *data, uint16_t len);	// datos en flash
 
+// Parada segura: detiene y libera todos los efectos y activa el autocentrado.
+void FfbFailSafe(void);
+// Repite la secuencia de arranque (joystick reiniciado) y libera los efectos.
+void FfbRestart(void);
+// 1 si el PC ha usado Force Feedback desde la ultima parada o reinicio.
+extern volatile uint8_t gFfbActive;
+
 #endif // _FFB_PRO_

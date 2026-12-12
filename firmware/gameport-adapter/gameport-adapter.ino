@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "DigitalPin.h"
+#include <avr/wdt.h>
 #include "FfbJoystick.h"
 #include "HidJoystick.h"
 
@@ -71,11 +72,14 @@ void setup() {
   // DEBUG information: Debugging is turned off by default
   // Comment the "NDEBUG" line in "Utilities.h" to enable logging to the serial monitor
   initLog();
+
+  // Restart the adapter if it ever hangs, instead of leaving an effect running.
+  wdt_enable(WDTO_1S);
 }
 
 // Kept out of line: each mode has large stack buffers and the ATmega32U4 cannot
 // afford both frames at once.
-static __attribute__((noinline)) void runForceFeedback(Joystick &joystick) {
+static __attribute__((noinline)) void runForceFeedback(Sidewinder &joystick) {
   static FfbJoystick ffbJoystick(joystick);
   ffbJoystick.update();
 }
@@ -96,12 +100,14 @@ static __attribute__((noinline)) Joystick *startJoystick() {
 
 void loop() {
 
+  wdt_reset();
+
   static Joystick *const joystick = startJoystick();
 
   // Only the Force Feedback Pro gets the USB PID interface. Every other
   // joystick keeps the original HID descriptor.
   if (sidewinder && sidewinder->isForceFeedbackPro()) {
-    runForceFeedback(*joystick);
+    runForceFeedback(*sidewinder);
   } else {
     runHid(joystick);
   }
