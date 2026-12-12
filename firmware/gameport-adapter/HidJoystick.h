@@ -25,7 +25,7 @@
 class HidJoystick {
 public:
   bool init(Joystick *joystick) {
-    if (!joystick || !joystick->init()) {
+    if (!joystick) { // already initialised by the caller
       return false;
     }
 

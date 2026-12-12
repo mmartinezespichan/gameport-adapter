@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "DigitalPin.h"
+#include "FfbJoystick.h"
 #include "HidJoystick.h"
 
 #include "CHF16CombatStick.h"
@@ -25,6 +26,8 @@
 #include "Sidewinder.h"
 #include "TMDC.h"
 #include "ThrustMaster.h"
+
+static Sidewinder *sidewinder{};
 
 static Joystick *createJoystick() {
 
@@ -52,7 +55,7 @@ static Joystick *createJoystick() {
     case 0b0110:
       return new CHF16CombatStick;
     case 0b0111:
-      return new Sidewinder;
+      return sidewinder = new Sidewinder;
     case 0b1000:
       return new GrIP;
     case 0b1001:
@@ -70,13 +73,36 @@ void setup() {
   initLog();
 }
 
+// Kept out of line: each mode has large stack buffers and the ATmega32U4 cannot
+// afford both frames at once.
+static __attribute__((noinline)) void runForceFeedback(Joystick &joystick) {
+  static FfbJoystick ffbJoystick(joystick);
+  ffbJoystick.update();
+}
+
+static __attribute__((noinline)) void runHid(Joystick *joystick) {
+  // Allocated only when used, so its buffers do not cost RAM in FFB mode.
+  static HidJoystick *const hidJoystick = new HidJoystick;
+  static const bool ready = hidJoystick->init(joystick);
+  if (ready) {
+    hidJoystick->update();
+  }
+}
+
+static __attribute__((noinline)) Joystick *startJoystick() {
+  auto created = createJoystick();
+  return created->init() ? created : nullptr;
+}
+
 void loop() {
 
-  static auto hidJoystick = [] {
-    HidJoystick hidJoystick;
-    hidJoystick.init(createJoystick());
-    return hidJoystick;
-  }();
+  static Joystick *const joystick = startJoystick();
 
-  hidJoystick.update();
+  // Only the Force Feedback Pro gets the USB PID interface. Every other
+  // joystick keeps the original HID descriptor.
+  if (sidewinder && sidewinder->isForceFeedbackPro()) {
+    runForceFeedback(*joystick);
+  } else {
+    runHid(joystick);
+  }
 }

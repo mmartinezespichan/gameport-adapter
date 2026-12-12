@@ -59,6 +59,11 @@ public:
     return false;
   }
 
+  /// True when the detected model is the Force Feedback Pro.
+  bool isForceFeedbackPro() const {
+    return m_model == Model::SW_FORCE_FEEDBACK_PRO;
+  }
+
   const State &getState() const override {
     return m_state;
   }
